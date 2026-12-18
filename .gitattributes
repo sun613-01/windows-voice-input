@@ -1,0 +1,8 @@
+# stop_voice_input.vbs 是 UTF-16LE 编码(含 NUL 字节), 必须按二进制处理,
+# 否则 checkout 时的换行符转换会破坏编码, WSH 读它会报"语法错误 无效字符"
+*.vbs binary
+
+*.ps1 text eol=crlf
+*.py text eol=crlf
+*.md text eol=crlf
+*.txt text eol=crlf

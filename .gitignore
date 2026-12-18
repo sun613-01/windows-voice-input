@@ -1,0 +1,17 @@
+# 模型文件体积大(约 150MB), 由 install.ps1 自动下载, 不入库
+models/
+
+# 运行时产物
+*.log
+*.log.*
+selftest.out
+__pycache__/
+*.pyc
+
+# 本地备份、个人词表与临时文件
+hotwords_local.py
+*.bak
+*.bak-*
+*.out
+.venv/
+venv/

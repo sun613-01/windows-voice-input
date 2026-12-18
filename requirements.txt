@@ -1,0 +1,6 @@
+# 语音输入工具依赖 (Windows)
+# 安装: pip install -r requirements.txt
+numpy>=1.24
+onnxruntime>=1.16
+sherpa-onnx==2.0.3
+sounddevice>=0.4.6
