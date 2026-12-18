@@ -38,6 +38,7 @@ Live preview is typed directly at the cursor every 0.4 s. The text is finalized 
 - **100% local ASR**: Paraformer int8 model on CPU. In local tests, 15 s of audio takes ~0.17 s and 50 s takes ~0.59 s.
 - **Incremental preview**: Every 0.4 s the current segment is re-decoded and only the changed tail is retyped.
 - **Pause-based commit**: 0.8 s of silence with a ≥3 s segment commits that segment immediately.
+- **Silent-tail guard**: a trailing segment with less than 0.2 s of voiced audio is skipped instead of sent to ASR, preventing hallucinated short phrases after a pause auto-commit.
 - **Safe keyboard hook**: Only the trigger `→` key (and `Esc` during recording) is consumed; every other physical key is explicitly passed through (`return 0`), and hook errors also fall through.
 - **Paced synthetic input**: Characters are injected one key event at a time (2 ms between characters, 1 ms for Backspace) to avoid overwhelming IMEs/Electron inputs.
 - **Chinese post-processing**: optional personal hotword replacement and Chinese-numeral-to-Arabic conversion (e.g. `幺七零g x` → `170g x`).

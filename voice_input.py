@@ -115,6 +115,7 @@ ASR_CHUNK_SECONDS = 20.0      # 一直在说时的强制切分长度
 MAX_RECORD_SECONDS = 120.0    # 单次录音上限
 TAIL_GRACE_SECONDS = 0.45     # 松手后补录(话没说完就撒手的情况)
 MIN_VOICED_SECONDS = 0.5      # 整场里人声少于这个就算没说话
+TAIL_MIN_VOICED = 0.2         # 尾段至少这么多秒人声才送识别(防静音尾段被模型幻觉成字)
 
 # 识别链路（纯本机离线）
 ENHANCE_AUDIO = False         # 降噪/归一化实测帮倒忙(字错误率 原始 0.027 < 全套 0.071)
@@ -853,9 +854,13 @@ def _finish(cancel):
     play_tones(TONE_FINISH)
     t0 = time.time()
     if AUTO_COMMIT:
-        # 前面定稿的部分已经上屏, 这里只处理最后一段
-        if len(samples) >= SAMPLE_RATE * 0.2:
+        # 前面定稿的部分已经上屏, 这里只处理最后一段;
+        # 尾段可能是自动定稿后剩下的纯静音/环境噪声, 直接送识别会被模型幻觉成短句
+        tail_voiced = voiced_seconds(samples, SAMPLE_RATE, thresh_db=recorder.speech_gate_db())
+        if len(samples) >= SAMPLE_RATE * 0.2 and tail_voiced >= TAIL_MIN_VOICED:
             committer.submit(samples, "尾段")
+        elif len(samples) >= SAMPLE_RATE * 0.2:
+            print(f"(尾段仅 {tail_voiced:.2f}s 人声, 视为静音跳过识别)")
         committer.wait_idle()
         if not committer.parts:
             play_tones(TONE_CANCEL)
