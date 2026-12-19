@@ -4,3 +4,6 @@ numpy>=1.24
 onnxruntime>=1.16
 sherpa-onnx==2.0.3
 sounddevice>=0.4.6
+
+# 可选整段整理（长按空格）走 HTTP 调用
+requests>=2.28

@@ -15,3 +15,6 @@ hotwords_local.py
 *.out
 .venv/
 venv/
+
+# 本机私有整段整理配置（密钥/服务地址，不入库）
+polish_local.py

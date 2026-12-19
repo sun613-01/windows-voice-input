@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 A local, offline voice input tool for **Windows** and **Ubuntu (GNOME Wayland)**: Windows uses **hold `→` (Right Arrow) for 1 second → speak → release to type**; Ubuntu uses the `Super+Alt+V` toggle shortcut. Real-time preview is typed at the cursor, and a long dictation is finalized within about 1 second after you finish.
 
-Everything runs locally on CPU with sherpa-onnx; no network access at runtime, no API key, no audio upload.
+Speech recognition runs locally on CPU with sherpa-onnx; no network access, no API key, and no audio upload are needed. Speech disfluencies (stutters, duplicated words, filler sounds) are cleaned by conservative local rules. On Windows, an **optional** long-press `Space` polish feature is available when you configure an OpenAI-compatible chat endpoint; it is disabled by default and never touches the network unless configured and triggered.
 
 - Installation guide (Chinese): [docs/安装说明.md](docs/安装说明.md)
 - Troubleshooting (Chinese): [docs/故障排查.md](docs/故障排查.md)
@@ -39,7 +39,8 @@ The installer sets up a venv, installs the dependencies, downloads the same two 
 | Hold `→` for 1 second → speak → release | Transcribe and type into the focused input box |
 | Press `Esc` while recording | Cancel recording and remove the preview text |
 | Pause while speaking (≥0.8 s) | That segment is recognized and committed immediately (for segments ≥3 s; continuous speech is split every 20 s) |
-| Short tap `→`, `Ctrl+→`, etc. | Passed through normally — normal typing/navigation is unaffected |
+| Hold `Space` for 0.8 s right after dictating (Windows, optional) | Send the just-typed dictation to the configured chat endpoint to trim/polish, then replace it in place; press `Esc` while polishing to cancel. Disabled when no endpoint is configured, and Space is untouched unless a fresh dictation anchor is active |
+| Short tap `→`, `Space`, `Ctrl+→`, etc. | Passed through normally — normal typing/navigation is unaffected |
 | Right `Shift` | Normal Shift key; no special action |
 
 Live preview is typed directly at the cursor every 0.4 s. The text is finalized with a minimal-diff update (only the mismatching tail is replaced).
@@ -50,9 +51,11 @@ Live preview is typed directly at the cursor every 0.4 s. The text is finalized 
 - **Incremental preview**: Every 0.4 s the current segment is re-decoded and only the changed tail is retyped.
 - **Pause-based commit**: 0.8 s of silence with a ≥3 s segment commits that segment immediately.
 - **Silent-tail guard**: a trailing segment with less than 0.2 s of voiced audio is skipped instead of sent to ASR, preventing hallucinated short phrases after a pause auto-commit.
-- **Safe keyboard hook**: Only the trigger `→` key (and `Esc` during recording) is consumed; every other physical key is explicitly passed through (`return 0`), and hook errors also fall through.
+- **Safe keyboard hook**: Only the trigger `→` key, `Esc`, and (right after dictation) a long-held `Space` are consumed; every other physical key is explicitly passed through (`return 0`), and hook errors also fall through. A mouse hook only observes clicks to invalidate the polish anchor; it never blocks input.
 - **Paced synthetic input**: Characters are injected one key event at a time (2 ms between characters, 1 ms for Backspace) to avoid overwhelming IMEs/Electron inputs.
-- **Chinese post-processing**: optional personal hotword replacement and Chinese-numeral-to-Arabic conversion (e.g. `幺七零g x` → `170g x`).
+- **Conservative rule cleanup**: `text_clean.py` removes adjacent stutters and duplicated short phrases (e.g. `阅读习习惯` → `阅读习惯`, `这个这个方案` → `这个方案`), strips standalone filler sounds, and protects legitimate reduplication (`看看`, `高高兴兴`, `考虑考虑`, `一步一步`), cross-word overlaps (`今天天气`, `中文文件`), and fixed phrases.
+- **Chinese post-processing**: optional personal hotword replacement, rule cleanup, and Chinese-numeral-to-Arabic conversion (e.g. `幺七零g x` → `170g x`; `有一点慢` stays unchanged while `一点钟` → `1点钟`).
+- **Optional whole-utterance polish (Windows, off unless configured)**: holding `Space` for 0.8 s after a dictation replaces the just-typed text with a faithful light cleanup from an OpenAI-compatible chat endpoint. Only the current utterance is sent (no prior conversation/document context); the prompt requires preserving every informative clause, numbers, English terms, and all details, and forbids summarizing or guessing. The request uses `temperature=0`; length and character-bigram overlap checks reject outputs that drop clauses or add content, optionally retrying a fallback model. Replacement is aborted on failure, timeout, typing, mouse click, or window switch, leaving the original text intact.
 
 ## Performance (measured on CPU)
 
@@ -132,6 +135,8 @@ Top of `voice_input.py`:
 - `AUTO_COMMIT` — set `False` to disable pause-based commits
 - `ASR_CHUNK_SECONDS / MAX_RECORD_SECONDS / COMMIT_GAP_SECONDS / TAIL_GRACE_SECONDS` — chunking and tail capture
 - `HOTWORD_FIX / ARABIC_NUMERALS / PUNCTUATE / ENHANCE_AUDIO` — post-processing and punctuation
+- `RULE_CLEAN` — conservative rule-based cleanup of stutters, duplicated phrases, and filler sounds (default `True`)
+- `POLISH_HOLD_SECONDS` — how long `Space` must be held after dictating to trigger optional polish (default `0.8`)
 
 Environment variables:
 
@@ -140,6 +145,14 @@ Environment variables:
 | `VOICE_INPUT_ASR_MODEL` | Override the ASR model directory (Paraformer layout) |
 | `VOICE_INPUT_PUNCT_MODEL` | Override the punctuation model file |
 | `VOICE_INPUT_MODELS` | Override the models root used by `tools/` scripts (defaults to `<repo>/models`) |
+| `VOICE_INPUT_RULE_CLEAN` | Set to `0` to disable rule-based cleanup |
+| `VOICE_INPUT_POLISH_API_URL` | OpenAI-compatible chat-completions URL for optional whole-utterance polish; leave unset to keep Space untouched |
+| `VOICE_INPUT_POLISH_API_KEY` | API key for the optional polish endpoint |
+| `VOICE_INPUT_POLISH_MODEL` | Primary model name for the optional polish endpoint |
+| `VOICE_INPUT_POLISH_FALLBACK_MODEL` | Optional fallback model used only when the primary fails or its output is rejected (`none`/`off` disables) |
+| `VOICE_INPUT_NO_POLISH` | Set to `1` to disable the optional polish hotkey even if configured |
+
+> Optional polish is **off by default**. You can also put a local private `polish_local.py` (gitignored, never committed) next to `voice_input.py` exposing `API_URL`, `MODEL`, `FALLBACK_MODEL`, and a `get_api_key()` helper; environment variables take precedence. Keys are never written to logs or the repository.
 
 > `tools/benchmark_stream.py` and `tools/repro_preview.py` additionally require the streaming Zipformer / streaming Paraformer models (not downloaded by `install.ps1`); pass `VOICE_INPUT_MODELS` to point at a directory containing them. `tools/test_asr.py` uses the default offline Paraformer model.
 
@@ -157,6 +170,9 @@ voice_input.py          main program: keyboard hook, recorder, preview, commit, 
 audio_enhance.py        silence trimming / splitting helpers
 hotwords.py             hotword replacement (loads local hotwords_local.py if present)
 hotwords_local.py       personal hotwords (create locally; gitignored, not in repo)
+text_clean.py           conservative rule cleanup for stutters / duplicated phrases / fillers
+llm_polish.py           optional OpenAI-compatible whole-utterance polish client
+polish_local.py         optional local endpoint config (create locally; gitignored, not in repo)
 numconv.py              Chinese numeral -> Arabic digit conversion
 punct.py                local punctuation restoration
 disable_filter_keys.py  one-shot script to turn Windows Filter Keys off
@@ -186,9 +202,9 @@ venv\Scripts\python.exe -m unittest discover -s tests
 
 ## Privacy, logs, and security notes
 
-- **Fully local at runtime**: no network calls, no telemetry, no audio upload. The installer downloads models once from the official sherpa-onnx releases.
-- **Local log**: when started with `pythonw.exe`, output goes to `voice_input.log` in the project directory. It contains startup details and the recognized text (useful for troubleshooting), is rotated at ~2 MB (`voice_input.log.1`), and is never uploaded. Delete it at any time.
-- **Global keyboard hook**: the tool installs a low-level keyboard hook only to detect the Right Arrow trigger and `Esc`; all other physical keys are explicitly passed through. Like any input-injection utility, it may be flagged by some security/anti-cheat software — review the source before deploying in managed environments.
+- **Local by default**: ASR, punctuation, cleanup, and typing run entirely on your machine; no telemetry, no audio upload, and no network calls unless you explicitly configure the optional polish endpoint. When configured, polish uploads only the just-typed text of that utterance over HTTPS, and only when you long-press `Space`; the installer downloads models once from the official sherpa-onnx releases.
+- **Local log**: when started with `pythonw.exe`, output goes to `voice_input.log` in the project directory. It contains startup details and the recognized text (useful for troubleshooting), is rotated at ~2 MB (`voice_input.log.1`), and is never uploaded. Delete it at any time. API keys, request headers, and endpoint URLs are never logged.
+- **Global keyboard and mouse hooks**: the tool installs a low-level keyboard hook to detect the Right Arrow trigger, `Esc`, and the optional long-press `Space` polish; all other physical keys are explicitly passed through. A low-level mouse hook only observes button-down events to invalidate the polish anchor and always forwards events untouched. Like any input-injection utility, it may be flagged by some security/anti-cheat software — review the source before deploying in managed environments.
 - **License**: MIT — see [LICENSE](LICENSE).
 
 ## Requirements and limitations

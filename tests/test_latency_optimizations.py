@@ -72,6 +72,11 @@ class PostProcessTests(unittest.TestCase):
         self.assertEqual(vi.polish("总共一千二百三十四元"), "总共1234元")
         self.assertEqual(vi.polish("幺七零g x"), "170g x")
 
+    def test_rule_cleanup_runs_before_numeral_conversion(self):
+        self.assertEqual(vi.polish("嗯我我觉得这个这个方案不错"), "我觉得这个方案不错")
+        self.assertEqual(vi.polish("阅读习习惯很重要"), "阅读习惯很重要")
+        self.assertEqual(vi.polish("今天天气不错"), "今天天气不错")
+
 
 class PreviewDiffTests(unittest.TestCase):
     def test_partial_preview_only_rewrites_changed_tail(self):
@@ -156,6 +161,7 @@ class FallbackFinishTests(unittest.TestCase):
             "send_backspaces": lambda n: ops.append(("back", n)),
             "type_text": lambda s: ops.append(("type", s)),
             "time": time,
+            "_set_polish_anchor": lambda t: None,
         }
         exec(compile(module, str(ROOT / "voice_input.py"), "exec"), ns)
         ns["_finish"](False)

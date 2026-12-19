@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-Windows / Ubuntu（GNOME Wayland）语音输入工具：Windows 版**长按 `→` 1 秒 → 说话 → 松开上屏**；Ubuntu 版用 `Super+Alt+V` 快捷键切换开始/停止。纯本机识别（Paraformer），实时预览打在光标处，长口述结束后约 1 秒内完成上屏。
+Windows / Ubuntu（GNOME Wayland）语音输入工具：Windows 版**长按 `→` 1 秒 → 说话 → 松开上屏**；Ubuntu 版用 `Super+Alt+V` 快捷键切换开始/停止。本机识别（Paraformer），实时预览打在光标处，长口述结束后约 1 秒内完成上屏。口吃、重复词、语气词由本地保守规则自动清理；Windows 版还支持**可选的**“长按空格整段整理”（需自行配置 OpenAI 兼容接口，默认关闭、不配置就不联网）。
 
 本仓库是**可复现安装**的单一来源：代码 + 依赖清单 + 一键安装脚本 + 排障文档。公开仓库，可拉到任意 Windows 或 Ubuntu（GNOME Wayland）机器安装。
 
@@ -43,7 +43,8 @@ bash linux/install_linux.sh
 | 长按 `→` 1 秒 → 说话 → 松开 | 转写并上屏 |
 | 录音中按 `Esc` | 取消这次录音，撤回已打的预览字 |
 | 说话中途停顿够久（≥0.8 秒） | 这一段先识别先上屏，不用等松手（段长 ≥3 秒才触发；一直说则每 20 秒强制切分） |
-| 短按 `→`、`Ctrl+→` 等组合键 | 不受影响，正常打字 |
+| 刚说完立刻长按 `空格` 0.8 秒（Windows，可选） | 把刚上屏的整段语音交给配置好的对话模型精简/润色，再原位替换；整理中按 `Esc` 取消。未配置接口、或刚说完后已敲过别的键/点过鼠标/换过窗口时，空格完全不受影响 |
+| 短按 `→`、`空格`、`Ctrl+→` 等组合键 | 不受影响，正常打字 |
 | 右 `Shift` | 普通 Shift 键，不再触发任何功能 |
 
 实时预览直接打在**光标处**（每 0.4 秒重算一次），不是悬浮窗。
@@ -59,9 +60,10 @@ bash linux/install_linux.sh
 | 静音尾段 | 松手尾段人声不足 0.2 秒直接跳过，不送识别 | 防止自动定稿后剩余的静音/底噪被模型幻觉成“我就是为的作了。”这类短句 |
 | 静音修剪 | 只削**结尾**静音，且门限取环境底噪 | "去首尾静音"会吃掉句首第一个字；用本段自身能量当门限会把后半句偏轻的语音当结尾静音砍掉 |
 | 标点 | 识别结果已带标点就不再过本地标点模型 | 避免出现 `。。` `，，` `？？` |
-| 后处理 | 个人热词纠错（词表来自本地 `hotwords_local.py`，不入库）→ 中文数字转阿拉伯 | `三个问题→3个问题`、`幺七零g x→170g x`；`星期一`、`七八层楼`、`十字路口` 这类不动；实测耗时约 2ms |
+| 后处理 | 个人热词纠错（词表来自本地 `hotwords_local.py`，不入库）→ 纯规则口误清理（`text_clean.py`）→ 中文数字转阿拉伯 | `三个问题→3个问题`、`幺七零g x→170g x`、`阅读习习惯→阅读习惯`；`星期一`、`七八层楼`、`有一点慢`、`十字路口` 这类不动；规则清理耗时不到 1ms |
 | 识别引擎 | 纯本机离线 Paraformer（15 秒音频 0.17 秒、50 秒 0.59 秒） | 不联网、不排队、不上传音频，适合离线与隐私场景 |
-| 键盘安全 | 钩子只吞触发录音的右方向键（以及录音中的 Esc）；其他物理键调用下游后**显式返回 0 放行**，钩子异常也放行 | 避免下游钩子返回值连带吞键；普通打字永远不受影响 |
+| 可选整段整理 | 刚说完长按 `空格` 0.8 秒 → 调用自行配置的 OpenAI 兼容对话接口 → 退格等长原文后打入整理结果（常见 1.8–2.3 秒，碎句多时回退备选模型约 3.5–4 秒）；失败/超时/用户敲键、点鼠标、切窗口时保留原文不替换 | 默认关闭，不配置接口时完全不联网、不接管空格；只把**当前这一段**口述送给模型（不发送更早的对话/文档上下文，实验表明给 7B 小模型塞前文反而更容易脑补）；提示词要求“忠实优先”：只去口吃重复、修标点和明显错字，保留全部分句、数字、英文和细节，不概括不猜写；`temperature=0`，并用长度 + 字符二元组召回/精确率校验拦截丢句和脑补，主模型不过关时可选备用模型 |
+| 键盘/鼠标安全 | 键盘钩子只吞触发录音的右方向键、Esc，以及“刚说完且锚点有效”时的长按空格；其他物理键调用下游后**显式返回 0 放行**，钩子异常也放行。鼠标钩子只观察点击使整理锚点失效，始终放行 | 避免下游钩子返回值连带吞键；普通打字和鼠标操作永远不受影响 |
 
 ## 性能实测（纯 CPU）
 
@@ -125,6 +127,8 @@ bash linux/install_linux.sh
 - `AUTO_COMMIT` — 关掉就回到"松手后整段识别、整段替换"
 - `ASR_CHUNK_SECONDS / MAX_RECORD_SECONDS / COMMIT_GAP_SECONDS / TAIL_GRACE_SECONDS` — 分段与补录
 - `HOTWORD_FIX / ARABIC_NUMERALS / PUNCTUATE / ENHANCE_AUDIO` — 后处理与标点；`ENHANCE_AUDIO` 实测帮倒忙，别开
+- `RULE_CLEAN` — 纯规则清理口吃、相邻重复短语和语气词（默认 `True`）
+- `POLISH_HOLD_SECONDS` — 长按空格多久触发可选整段整理（默认 `0.8` 秒）
 
 环境变量（不改代码也能调）：
 
@@ -133,6 +137,14 @@ bash linux/install_linux.sh
 | `VOICE_INPUT_ASR_MODEL` | 覆盖 ASR 模型目录 |
 | `VOICE_INPUT_PUNCT_MODEL` | 覆盖标点模型文件 |
 | `VOICE_INPUT_MODELS` | 覆盖 `tools/` 脚本的 models 根目录（默认是 `<仓库>/models`） |
+| `VOICE_INPUT_RULE_CLEAN` | 设为 `0` 关闭纯规则清理 |
+| `VOICE_INPUT_POLISH_API_URL` | 可选整段整理使用的 OpenAI 兼容 chat-completions 地址；不配置则完全不启用、不接管空格 |
+| `VOICE_INPUT_POLISH_API_KEY` | 可选整段整理接口的密钥 |
+| `VOICE_INPUT_POLISH_MODEL` | 可选整段整理的主模型名 |
+| `VOICE_INPUT_POLISH_FALLBACK_MODEL` | 可选备用模型：仅当主模型失败或输出未通过校验时尝试；设为 `none`/`off` 可禁用 |
+| `VOICE_INPUT_NO_POLISH` | 设为 `1` 可在已配置的情况下仍禁用长按空格整理 |
+
+> 可选整段整理**默认关闭**。也可以在同目录放一个本地私有 `polish_local.py`（已 gitignore、不进仓库），提供 `API_URL`、`MODEL`、`FALLBACK_MODEL` 和返回密钥的 `get_api_key()`；环境变量优先。密钥不会写进日志或仓库。
 
 > `tools/benchmark_stream.py`、`tools/repro_preview.py` 还需要流式 Zipformer / 流式 Paraformer 模型（`install.ps1` 不下载），需自备并用 `VOICE_INPUT_MODELS` 指向模型目录；`tools/test_asr.py` 用默认离线 Paraformer 即可。
 
@@ -163,6 +175,9 @@ voice_input.py          主程序: 键盘钩子、录音、预览、定稿、上
 audio_enhance.py        降噪、静音修剪、分段
 hotwords.py             个人热词纠错（自动加载本地 hotwords_local.py）
 hotwords_local.py       个人词表（本地自建，已 gitignore，不入库）
+text_clean.py           纯规则清理口吃、重复短语、语气词
+llm_polish.py           可选整段整理：OpenAI 兼容对话接口调用与结果校验
+polish_local.py         可选本地接口配置（本地自建，已 gitignore，不入库）
 numconv.py              中文数字转阿拉伯数字
 punct.py                本机标点恢复
 disable_filter_keys.py  一键关闭 Windows 筛选键 + 清除热键位
@@ -197,9 +212,9 @@ venv\Scripts\python.exe -m unittest discover -s tests
 
 ## 隐私、日志与安全说明
 
-- **运行时纯本地**：不联网、无遥测、不上传音频；只有安装脚本会从 sherpa-onnx 官方 release 下载一次模型。
-- **本地日志**：用 `pythonw.exe` 启动时输出写入项目目录的 `voice_input.log`，其中包含启动信息和识别出的文本（用于排查问题）；超过约 2MB 自动轮转为 `voice_input.log.1`，不会上传，可随时删除。
-- **全局键盘钩子**：只用于识别右方向键触发和 `Esc`，其他物理键显式放行；与所有模拟输入工具一样，可能被杀毒/反作弊软件提示，部署到受管环境前请先审阅源码。
+- **默认本地运行**：识别、标点、规则清理和上屏全部在本机完成，无遥测、不上传音频；只有安装脚本会从 sherpa-onnx 官方 release 下载一次模型。仅当你自行配置了可选整理接口并主动长按空格时，才会通过 HTTPS 把刚上屏的这一段文字发给该接口。
+- **本地日志**：用 `pythonw.exe` 启动时输出写入项目目录的 `voice_input.log`，其中包含启动信息和识别出的文本（用于排查问题）；超过约 2MB 自动轮转为 `voice_input.log.1`，不会上传，可随时删除。接口密钥、请求头和接口地址不会写入日志。
+- **全局键盘/鼠标钩子**：键盘钩子用于识别右方向键触发、`Esc` 和可选的长按空格整理，其他物理键显式放行；鼠标钩子只观察按下事件让整理锚点失效，始终原样放行。与所有模拟输入工具一样，可能被杀毒/反作弊软件提示，部署到受管环境前请先审阅源码。
 - **许可证**：MIT，见 [LICENSE](LICENSE)。
 
 ## 已知环境前提

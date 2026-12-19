@@ -13,6 +13,24 @@ class NumconvTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(to_arabic(text)[0], text)
 
+    def test_yidian_quantifier_is_preserved_but_clock_and_ordinal_convert(self):
+        cases = {
+            "有一点慢": "有一点慢",
+            "快一点": "快一点",
+            "稍微好一点": "稍微好一点",
+            "一点点": "一点点",
+            "一点儿都不": "一点儿都不",
+            "一点一点地改": "一点一点地改",
+            "第一点": "第1点",
+            "第二点": "第2点",
+            "一点钟": "1点钟",
+            "一点半": "1点半",
+            "一点整": "1点整",
+        }
+        for src, want in cases.items():
+            with self.subTest(src=src):
+                self.assertEqual(to_arabic(src)[0], want)
+
     def test_real_numbers_still_convert(self):
         cases = {
             "十分钟": "10分钟",
@@ -24,6 +42,13 @@ class NumconvTests(unittest.TestCase):
         for src, want in cases.items():
             with self.subTest(src=src):
                 self.assertEqual(to_arabic(src)[0], want)
+
+    def test_percent_words_are_not_turned_into_100_points(self):
+        for text in ("百分比", "百分点", "百分数", "百分率", "百分制", "百分之几", "占整个费用的百分比是多少"):
+            with self.subTest(text=text):
+                self.assertEqual(to_arabic(text)[0], text)
+        self.assertEqual(to_arabic("一百分")[0], "100分")
+        self.assertEqual(to_arabic("涨了百分之三十")[0], "涨了30%")
 
     def test_standalone_compound_numerals_convert(self):
         cases = {

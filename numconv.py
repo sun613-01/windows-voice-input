@@ -88,6 +88,10 @@ def _convert_run(run, prefix, suffix):
     prefix/suffix 是这段数字前后的原文, 用来判语境。"""
     if not run:
         return None
+    # 「百分」不是“100分”：百分比/百分点/百分数/百分率/百分制/百分之几 必须保持原样
+    # （百分之+数字 已在 to_arabic 前面单独转成 30%，不会走到这里）
+    if run == '百' and suffix.startswith('分'):
+        return None
     digits_only = all(c in DIGITS_ONLY for c in run)
     # 0) 含「幺」的串一定是按位读法(幺三八), 逐位转
     if '幺' in run:
@@ -125,6 +129,14 @@ def _convert_run(run, prefix, suffix):
             return _read_digit_by_digit(run)
         # 「点」: 六点 = 6点(整点); "三点七五"的小数走下面的 decimal 规则
         if unit == '点':
+            # 「一点」多数是“有一点慢/快一点/一点点”而不是钟点，保留汉字；
+            # 只有「第一点 / 一点钟 / 一点半 / 一点整 / 一点多」这类明确钟点或序数才转
+            if run == '一':
+                after = suffix[m.end():]
+                ordinal = bool(re.search(r'(第|共)\s*$', prefix))
+                clock = bool(re.match(r'(钟|半|整|零|一刻|三刻|多)', after))
+                if not (ordinal or clock):
+                    return None
             return str(_cn_to_int(run))
 
         # 虚指/成语: 一下、一下午、一些、一起、一样、一种、一直、万一 …
@@ -186,7 +198,7 @@ def to_arabic(text):
 
     # 固定词保护: 十字路口、十字架 —— 占位替换, 最后还原
     protected = {}
-    for i, w in enumerate(('十字路口', '十字架', '十字街', '十字镌')):
+    for i, w in enumerate(('十字路口', '十字架', '十字街', '十字镌', '百分比', '百分点', '百分数', '百分率', '百分制')):
         if w in text:
             key = f'\ue000{i}\ue001'
             protected[key] = w
@@ -214,7 +226,8 @@ def to_arabic(text):
         ip = str(_cn_to_int(m.group(1)))
         fp = ''.join(str(CN_DIGIT.get(c, 0)) for c in m.group(2))
         return ip + '.' + fp
-    text = re.sub(r'([零一二三四五六七八九十百千两]+)点([零一二三四五六七八九]+)', d_repl, text)
+    # 「一点一点地改」是逐点/逐渐，不是小数 1.1，后面紧跟「点」时不按小数转
+    text = re.sub(r'([零一二三四五六七八九十百千两]+)点([零一二三四五六七八九]+)(?!点)', d_repl, text)
 
     pattern = re.compile(r'[零一二三四五六七八九十百千万亿两幺]+')
     pos = 0

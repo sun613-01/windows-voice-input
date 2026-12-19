@@ -45,6 +45,7 @@ def _run_finish(tail_voiced):
         "_ends_in_silence": lambda s: False, "_strip_tail_filler": lambda t: t,
         "CLICK_BEFORE_TYPE": False, "_io_lock": threading.RLock(), "_typed_text": "",
         "send_backspaces": lambda n: None, "type_text": lambda s: None, "time": time,
+        "_set_polish_anchor": lambda t: None,
     }
     exec(compile(module, str(ROOT / "voice_input.py"), "exec"), ns)
     ns["_finish"](False)
