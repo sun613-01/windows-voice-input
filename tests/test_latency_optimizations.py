@@ -96,6 +96,37 @@ class PreviewDiffTests(unittest.TestCase):
             vi._awaiting_commit, vi._typed_text = old_awaiting, old_typed
             vi.type_text, vi.send_backspaces = old_type, old_back
 
+    def test_partial_preview_does_not_retype_prefix_when_first_char_flips(self):
+        old_state = vi.state
+        old_off = vi.recorder._live_off
+        old_awaiting = vi._awaiting_commit
+        old_typed = vi._typed_text
+        old_type, old_back = vi.type_text, vi.send_backspaces
+        ops = []
+        vi.state = vi.RECORDING
+        vi.recorder._live_off = False
+        vi._awaiting_commit = False
+        old_text = "它识别错了内容，但是他在调用智能体的时候会等结果"
+        new_text = "他" + old_text[1:]
+        vi._typed_text = old_text
+        vi.type_text = lambda s: ops.append(("type", s))
+        vi.send_backspaces = lambda n: ops.append(("back", n))
+        try:
+            vi._on_partial(new_text)
+            self.assertEqual(ops, [])              # 前缀抖动不改已打文字，也不产生事件
+            self.assertEqual(vi._typed_text, old_text)
+
+            # 前缀抖动 + 末尾确实变长：只允许改末尾 PREVIEW_REVISE_TAIL 个字
+            longer = "他" + old_text[1:] + "，不再等待"
+            vi._on_partial(longer)
+            back_total = sum(n for op, n in ops if op == "back")
+            self.assertLessEqual(back_total, vi.PREVIEW_REVISE_TAIL)
+            self.assertTrue(vi._typed_text.endswith("，不再等待"))
+        finally:
+            vi.state, vi.recorder._live_off = old_state, old_off
+            vi._awaiting_commit, vi._typed_text = old_awaiting, old_typed
+            vi.type_text, vi.send_backspaces = old_type, old_back
+
 
 class FallbackFinishTests(unittest.TestCase):
     def test_finish_without_auto_commit_updates_typed_text_global(self):

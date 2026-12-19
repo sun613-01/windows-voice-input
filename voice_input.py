@@ -105,6 +105,7 @@ LIVE_MIN_VOICED = 0.5         # 这段里的人声够多久才出预览: 没人�
 LIVE_PUNCTUATE = True         # 预览也加标点(和定稿同一种文本形态, 最小差异修正才省)
                               # 较慢的机器上标点模型可能拖慢预览, 可改 False
 LIVE_PREVIEW_MAX_CHARS = 4000
+PREVIEW_REVISE_TAIL = 6      # 预览只改末尾最多 6 个字: 防止"他/它"抖动把前面几十字整段退格重打
 
 # 边说边定稿(长口述的关键): 停嘴够久就把这段交出去识别
 AUTO_COMMIT = True
@@ -762,13 +763,20 @@ def _on_partial(text):
         i, n = 0, min(len(_typed_text), len(text))
         while i < n and _typed_text[i] == text[i]:
             i += 1
+        # 口述中模型对前面字（他/它、标点）会来回抖: 预览阶段只允许改末尾少量字,
+        # 锁定前缀, 否则每 0.4 秒整段退格重打, 会把目标输入框的事件队列堵住
+        if i < len(_typed_text) - PREVIEW_REVISE_TAIL:
+            i = max(0, len(_typed_text) - PREVIEW_REVISE_TAIL)
+        new_typed = _typed_text[:i] + text[i:]
+        if new_typed == _typed_text:
+            return
         back = len(_typed_text) - i
         if back:
             send_backspaces(back)
         delta = text[i:]
         if delta:
             type_text(delta)
-        _typed_text = text
+        _typed_text = new_typed
 
 
 # ================= 主流程 =================
