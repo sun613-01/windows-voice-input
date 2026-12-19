@@ -144,6 +144,16 @@ def _convert_run(run, prefix, suffix):
     # 2b) 口语约数: 十几天、二十来个、三十多 → 数值 + 几/来/多
     if re.match(r'\s*(几|来|多)', suffix) and re.fullmatch(r'[一二三四五六七八九]?十', run):
         return str(_cn_to_int(run))
+    # 2c) 无单位的独立复合数值: 三十二 → 32, 一百二十三 → 123
+    #     只处理含十/百/千/万/亿的复合数; 保护常见非数值固定词与成语
+    if len(run) >= 2 and any(c in CN_UNIT or c in CN_BIG for c in run):
+        if run in ('千万', '万万', '万一', '万分', '十分', '百般', '千般', '万能', '一五一十'):
+            return None
+        if run == '三十' and suffix.startswith('而立'):
+            return None
+        if run == '十万' and suffix.startswith('火急'):
+            return None
+        return str(_cn_to_int(run))
     # 3) 百分比: 百分之三十 → 30%
     if re.search(r'百分之\s*$', prefix):
         return str(_cn_to_int(run))
