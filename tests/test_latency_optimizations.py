@@ -119,9 +119,8 @@ class PreviewDiffTests(unittest.TestCase):
             # 前缀抖动 + 末尾确实变长：只允许改末尾 PREVIEW_REVISE_TAIL 个字
             longer = "他" + old_text[1:] + "，不再等待"
             vi._on_partial(longer)
-            back_total = sum(n for op, n in ops if op == "back")
-            self.assertLessEqual(back_total, vi.PREVIEW_REVISE_TAIL)
-            self.assertTrue(vi._typed_text.endswith("，不再等待"))
+            self.assertEqual(ops, [("type", "，不再等待")])   # 只追加新尾巴，不回头退格重打
+            self.assertEqual(vi._typed_text, old_text + "，不再等待")
         finally:
             vi.state, vi.recorder._live_off = old_state, old_off
             vi._awaiting_commit, vi._typed_text = old_awaiting, old_typed

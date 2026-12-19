@@ -945,7 +945,13 @@ def _on_partial(text):
         # 口述中模型对前面字（他/它、标点）会来回抖: 预览阶段只允许改末尾少量字,
         # 锁定前缀, 否则每 0.4 秒整段退格重打, 会把目标输入框的事件队列堵住
         if i < len(_typed_text) - PREVIEW_REVISE_TAIL:
-            i = max(0, len(_typed_text) - PREVIEW_REVISE_TAIL)
+            # 前面锁定的前缀和新预览不一致: 不回头改, 只把比已打文字多出来的新尾巴追加进去
+            if len(text) > len(_typed_text):
+                delta = text[len(_typed_text):]
+                if delta:
+                    type_text(delta)
+                    _typed_text += delta
+            return
         new_typed = _typed_text[:i] + text[i:]
         if new_typed == _typed_text:
             return
