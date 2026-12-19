@@ -1,0 +1,12 @@
+[Unit]
+Description=Voice Input (Ubuntu GNOME Wayland local Paraformer)
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=__INSTALL_DIR__/run_daemon.sh
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -2,12 +2,13 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A local, offline push-to-talk voice input tool for Windows: **hold `→` (Right Arrow) for 1 second → speak → release to type**. Real-time preview is typed at the cursor, and a long dictation is finalized within about 1 second after you release the key.
+A local, offline voice input tool for **Windows** and **Ubuntu (GNOME Wayland)**: Windows uses **hold `→` (Right Arrow) for 1 second → speak → release to type**; Ubuntu uses the `Super+Alt+V` toggle shortcut. Real-time preview is typed at the cursor, and a long dictation is finalized within about 1 second after you finish.
 
 Everything runs locally on CPU with sherpa-onnx; no network access at runtime, no API key, no audio upload.
 
 - Installation guide (Chinese): [docs/安装说明.md](docs/安装说明.md)
 - Troubleshooting (Chinese): [docs/故障排查.md](docs/故障排查.md)
+- Ubuntu / Linux port (GNOME Wayland): [linux/README.md](linux/README.md)
 
 ---
 
@@ -20,6 +21,16 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 `install.ps1` creates a venv, installs the dependencies, downloads the two default models into `models/`, and creates three desktop shortcuts: **语音输入-启动** (start), **语音输入-关闭** (stop), and **筛选键-关闭** (turn Windows Filter Keys off with one click).
+
+### Ubuntu (GNOME Wayland)
+
+```bash
+git clone <this-repository-url>
+cd windows-voice-input
+bash linux/install_linux.sh
+```
+
+The installer sets up a venv, installs the dependencies, downloads the same two models, installs a systemd user service, registers the `Super+Alt+V` (start/stop) and `Super+Alt+X` (cancel) shortcuts, and starts the daemon. No root required. See [linux/README.md](linux/README.md) for details and Wayland notes.
 
 ## Usage
 
@@ -160,6 +171,7 @@ selftest.wav            50 s self-test audio
 tests/                  unit tests
 tools/                  small debugging scripts
 docs/                   installation and troubleshooting docs (Chinese)
+linux/                  Ubuntu (GNOME Wayland) port: daemon, installer, systemd service, shortcuts
 .github/workflows/      Windows CI (unit tests + short self-test)
 ```
 
@@ -181,6 +193,7 @@ venv\Scripts\python.exe -m unittest discover -s tests
 
 ## Requirements and limitations
 
-- **Windows only** (keyboard hook via `ctypes` + `SetWindowsHookEx`).
-- Must run in an interactive desktop session; hooks do not work from a non-interactive SSH session.
-- Two `pythonw.exe` processes are normal: the venv launcher and the real Python child.
+- **Windows 10/11** for the root Windows tool (`voice_input.py` + `install.ps1`; keyboard hook via `ctypes` + `SetWindowsHookEx`).
+- **Ubuntu desktop (GNOME Wayland)** for the Linux port in `linux/` (systemd user service + GNOME shortcuts + Mutter RemoteDesktop injection; no root required). See [linux/README.md](linux/README.md).
+- Must run in an interactive desktop session; hooks do not work from a non-interactive SSH session (Windows).
+- On Windows, two `pythonw.exe` processes are normal: the venv launcher and the real Python child.

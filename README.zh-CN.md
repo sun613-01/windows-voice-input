@@ -2,12 +2,13 @@
 
 [English](README.md) | 简体中文
 
-Windows 版语音输入工具：**长按 `→` 1 秒 → 说话 → 松开上屏**。纯本机识别（Paraformer），实时预览打在光标处，长口述松手后约 1 秒内完成上屏。
+Windows / Ubuntu（GNOME Wayland）语音输入工具：Windows 版**长按 `→` 1 秒 → 说话 → 松开上屏**；Ubuntu 版用 `Super+Alt+V` 快捷键切换开始/停止。纯本机识别（Paraformer），实时预览打在光标处，长口述结束后约 1 秒内完成上屏。
 
-本仓库是**可复现安装**的单一来源：代码 + 依赖清单 + 一键安装脚本 + 排障文档。公开仓库，可拉到任意 Windows 机器安装。
+本仓库是**可复现安装**的单一来源：代码 + 依赖清单 + 一键安装脚本 + 排障文档。公开仓库，可拉到任意 Windows 或 Ubuntu（GNOME Wayland）机器安装。
 
 - 安装步骤（换机器必读）：[docs/安装说明.md](docs/安装说明.md)
 - 出问题先看：[docs/故障排查.md](docs/故障排查.md)
+- Ubuntu 版说明：[linux/README.md](linux/README.md)
 - 设计取舍与行为细节：本文「现在的行为」一节
 
 ---
@@ -24,6 +25,16 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 > 模型约 150MB，`install.ps1` 会自动从 sherpa-onnx 官方 release 下载；已有模型则跳过。
 > 模型已就位时可用 `-SkipModels` 跳过下载。
+
+### Ubuntu（GNOME Wayland）
+
+```bash
+git clone <本仓库地址>
+cd windows-voice-input
+bash linux/install_linux.sh
+```
+
+脚本会建 venv、装依赖、下载同样两个模型、安装 systemd 用户服务、注册 `Super+Alt+V`（开始/停止）和 `Super+Alt+X`（取消）快捷键并启动守护进程；无需 root。详见 [linux/README.md](linux/README.md)。
 
 ## 怎么用
 
@@ -166,6 +177,7 @@ selftest.wav            自检音频(50秒, 6句口述)
 tests/                  单元测试
 tools/                  调试用小脚本(模型对比、预览复现、ASR 快测)
 docs/                   安装说明、故障排查
+linux/                  Ubuntu（GNOME Wayland）移植版：守护进程、安装脚本、systemd 服务与快捷键
 .github/workflows/      Windows CI（单测 + 精简自检）
 ```
 
@@ -192,6 +204,7 @@ venv\Scripts\python.exe -m unittest discover -s tests
 
 ## 已知环境前提
 
-- 只在 **Windows** 上工作（键盘钩子走 `ctypes` + `SetWindowsHookEx`）。
-- 必须**登录桌面会话**才有效：SSH 起的进程在非交互会话里键盘钩子不生效。
-- 装完会看到**两个** `pythonw.exe`：venv 的 `pythonw.exe` 是转发启动器，真解释器是它的子进程，不是重复启动。
+- 根目录 Windows 版需要 **Windows 10/11**（键盘钩子走 `ctypes` + `SetWindowsHookEx`）。
+- `linux/` 版需要 **Ubuntu 桌面版（GNOME Wayland）**（systemd 用户服务 + GNOME 快捷键 + Mutter RemoteDesktop 注入，无需 root），详见 [linux/README.md](linux/README.md)。
+- 必须**登录桌面会话**才有效：SSH 起的进程在非交互会话里键盘钩子不生效（Windows）。
+- Windows 装完会看到**两个** `pythonw.exe`：venv 的 `pythonw.exe` 是转发启动器，真解释器是它的子进程，不是重复启动。
