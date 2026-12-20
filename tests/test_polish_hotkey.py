@@ -17,6 +17,14 @@ try:
 finally:
     sys.argv = _orig_argv
 
+# 导入时 stdout 是 StringIO，程序自带的 reconfigure 没生效；这里补一次，
+# 否则 cp936/cp1252 控制台下程序打印的 ✗/● 会让用例报无关的 UnicodeEncodeError
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
 
 def _wait_until(pred, timeout=3.0):
     deadline = time.time() + timeout
@@ -42,15 +50,15 @@ class PolishHotkeyTests(unittest.TestCase):
         "POLISH_ENABLED", "POLISH_HOLD_SECONDS", "state", "_busy",
         "_last_session_text", "_last_session_valid", "_anchor_hwnd", "_anchor_epoch",
         "_polishing", "_polish_cancel", "_polish_seq", "_polish_owns_busy",
-        "_space_down", "_space_triggered", "_space_gen", "_space_timer",
-        "type_text", "send_backspaces", "play_tones", "inject_space_tap",
-        "trigger_space_polish", "user32", "_handle_space_down", "_handle_space_up",
+        "_hold_vk", "_hold_down", "_hold_triggered", "_hold_gen", "_hold_timer",
+        "type_text", "send_backspaces", "play_tones", "inject_key_tap",
+        "trigger_polish", "user32", "_handle_hold_down", "_handle_hold_up",
     )
 
     def setUp(self):
         self.saved = {name: getattr(vi, name) for name in self.SAVED}
         self.saved_model = (vi.llm_polish.polish_text, vi.llm_polish.model_name)
-        self._reset_space_and_polish()
+        self._reset_hold_and_polish()
         vi.POLISH_ENABLED = True
         vi.state = vi.IDLE
         vi._busy.clear()
@@ -59,7 +67,7 @@ class PolishHotkeyTests(unittest.TestCase):
         vi.user32 = _FakeUser32()             # 无 GetForegroundWindow → 测试里不启用前台窗口限制
 
     def tearDown(self):
-        timer = vi._space_timer
+        timer = vi._hold_timer
         if timer is not None:
             timer.cancel()
         if vi._polishing:
@@ -68,11 +76,12 @@ class PolishHotkeyTests(unittest.TestCase):
             setattr(vi, name, value)
         vi.llm_polish.polish_text, vi.llm_polish.model_name = self.saved_model
 
-    def _reset_space_and_polish(self):
-        vi._space_down = False
-        vi._space_triggered = False
-        vi._space_gen = 0
-        vi._space_timer = None
+    def _reset_hold_and_polish(self):
+        vi._hold_vk = None
+        vi._hold_down = False
+        vi._hold_triggered = False
+        vi._hold_gen = 0
+        vi._hold_timer = None
         vi._polishing = False
         vi._polish_cancel = None
         vi._polish_seq = 0
@@ -90,56 +99,135 @@ class PolishHotkeyTests(unittest.TestCase):
         vi.play_tones = lambda steps, volume=None: tones.append(steps)
         return ops, tones
 
+    def _stub_tap_and_trigger(self):
+        injected, triggered = [], []
+        vi.inject_key_tap = lambda vk: injected.append(vk)
+        vi.trigger_polish = lambda: triggered.append(True) or True
+        return injected, triggered
+
+    def test_polish_hold_keys_cover_space_and_down(self):
+        self.assertIn(vi.VK_SPACE, vi.POLISH_HOLD_KEYS)
+        self.assertIn(vi.VK_DOWN, vi.POLISH_HOLD_KEYS)
+        self.assertEqual(len(vi.POLISH_HOLD_KEYS), 2)
+
     def test_short_space_tap_is_reinjected_and_invalidates_anchor(self):
         vi.POLISH_HOLD_SECONDS = 5.0
         vi._set_polish_anchor("上一段话")
-        injected, triggered = [], []
-        vi.inject_space_tap = lambda: injected.append(True)
-        vi.trigger_space_polish = lambda: triggered.append(True) or True
-        self.assertTrue(vi._handle_space_down())
-        self.assertTrue(vi._handle_space_up())
-        self.assertEqual(injected, [True])
+        injected, triggered = self._stub_tap_and_trigger()
+        self.assertTrue(vi._handle_hold_down(vi.VK_SPACE))
+        self.assertTrue(vi._handle_hold_up(vi.VK_SPACE))
+        self.assertEqual(injected, [vi.VK_SPACE])
+        self.assertEqual(triggered, [])
+        self.assertFalse(vi._last_session_valid)
+
+    def test_short_down_tap_is_reinjected_and_invalidates_anchor(self):
+        vi.POLISH_HOLD_SECONDS = 5.0
+        vi._set_polish_anchor("上一段话")
+        injected, triggered = self._stub_tap_and_trigger()
+        self.assertTrue(vi._handle_hold_down(vi.VK_DOWN))
+        self.assertTrue(vi._handle_hold_up(vi.VK_DOWN))
+        self.assertEqual(injected, [vi.VK_DOWN])       # 补发的必须是 ↓，不能被换成空格
         self.assertEqual(triggered, [])
         self.assertFalse(vi._last_session_valid)
 
     def test_long_space_press_triggers_polish_without_typing_space(self):
         vi.POLISH_HOLD_SECONDS = 0.05
         vi._set_polish_anchor("上一段话")
-        injected, triggered = [], []
-        vi.inject_space_tap = lambda: injected.append(True)
-        vi.trigger_space_polish = lambda: triggered.append(True) or True
-        self.assertTrue(vi._handle_space_down())
+        injected, triggered = self._stub_tap_and_trigger()
+        self.assertTrue(vi._handle_hold_down(vi.VK_SPACE))
         self.assertTrue(_wait_until(lambda: bool(triggered), 1.0))
-        self.assertTrue(vi._handle_space_up())
+        self.assertTrue(vi._handle_hold_up(vi.VK_SPACE))
         self.assertEqual(triggered, [True])
         self.assertEqual(injected, [])
 
-    def test_space_passes_through_when_disabled_recording_or_no_anchor(self):
-        vi.POLISH_ENABLED = False
-        self.assertFalse(vi._handle_space_down())
-        self.assertFalse(vi._handle_space_up())
+    def test_long_down_press_triggers_polish_without_typing_down(self):
+        vi.POLISH_HOLD_SECONDS = 0.05
+        vi._set_polish_anchor("上一段话")
+        injected, triggered = self._stub_tap_and_trigger()
+        self.assertTrue(vi._handle_hold_down(vi.VK_DOWN))
+        self.assertTrue(_wait_until(lambda: bool(triggered), 1.0))
+        self.assertTrue(vi._handle_hold_up(vi.VK_DOWN))
+        self.assertEqual(triggered, [True])
+        self.assertEqual(injected, [])
+
+    def test_trigger_keys_pass_through_when_disabled_recording_or_no_anchor(self):
+        for vk in vi.POLISH_HOLD_KEYS:
+            vi.POLISH_ENABLED = False
+            self.assertFalse(vi._handle_hold_down(vk))
+            self.assertFalse(vi._handle_hold_up(vk))
         vi.POLISH_ENABLED = True
-        self.assertFalse(vi._handle_space_down())      # 没有刚说完的锚点：空格完全放行
+        for vk in vi.POLISH_HOLD_KEYS:
+            self.assertFalse(vi._handle_hold_down(vk))     # 没有刚说完的锚点：按键完全放行
         vi._set_polish_anchor("上一段话")
         vi.state = vi.RECORDING
-        self.assertFalse(vi._handle_space_down())      # 录音期间不接管
+        for vk in vi.POLISH_HOLD_KEYS:
+            self.assertFalse(vi._handle_hold_down(vk))     # 录音/收尾期间不接管
+        vi.state = vi.IDLE
 
-    def test_hook_claims_space_but_lets_injected_space_through(self):
+    def test_second_trigger_key_during_hold_is_passed_through(self):
+        vi.POLISH_HOLD_SECONDS = 5.0
+        vi._set_polish_anchor("上一段话")
+        injected, _ = self._stub_tap_and_trigger()
+        self.assertTrue(vi._handle_hold_down(vi.VK_SPACE))
+        self.assertFalse(vi._handle_hold_down(vi.VK_DOWN))  # 已按着空格，↓ 不该被抢走
+        self.assertEqual(vi._hold_vk, vi.VK_SPACE)
+        self.assertFalse(vi._handle_hold_up(vi.VK_DOWN))    # ↓ 的松手也不能结算空格
+        self.assertTrue(vi._hold_down)
+        self.assertTrue(vi._handle_hold_up(vi.VK_SPACE))
+        self.assertEqual(injected, [vi.VK_SPACE])
+
+    def test_inject_key_tap_replays_down_arrow_with_extended_flag(self):
+        events = []
+        orig = vi._kbd_event
+        vi._kbd_event = lambda **kw: events.append(kw) or 1
+        try:
+            vi.inject_key_tap(vi.VK_DOWN)
+        finally:
+            vi._kbd_event = orig
+        self.assertEqual([e["vk"] for e in events], [vi.VK_DOWN, vi.VK_DOWN])
+        self.assertEqual(events[0]["flags"], vi.KEYEVENTF_EXTENDEDKEY)
+        self.assertEqual(events[1]["flags"], vi.KEYEVENTF_EXTENDEDKEY | vi.KEYEVENTF_KEYUP)
+
+    def test_inject_key_tap_replays_space_without_extended_flag(self):
+        events = []
+        orig = vi._kbd_event
+        vi._kbd_event = lambda **kw: events.append(kw) or 1
+        try:
+            vi.inject_key_tap(vi.VK_SPACE)
+        finally:
+            vi._kbd_event = orig
+        self.assertEqual([e["vk"] for e in events], [vi.VK_SPACE, vi.VK_SPACE])
+        self.assertEqual(events[0]["flags"], 0)
+        self.assertEqual(events[1]["flags"], vi.KEYEVENTF_KEYUP)
+
+    def _dispatch(self, vk, msg, flags=0):
+        kb = vi.KBDLLHOOKSTRUCT(vkCode=vk, scanCode=0, flags=flags, time=0, dwExtraInfo=None)
+        return vi.low_level_handler(0, msg, ctypes.addressof(kb))
+
+    def test_hook_claims_trigger_keys_but_lets_injected_keys_through(self):
         fake = _FakeUser32()
         vi.user32 = fake
         calls = []
-        vi._handle_space_down = lambda: calls.append("down") or True
-        vi._handle_space_up = lambda: calls.append("up") or True
+        vi._handle_hold_down = lambda vk: calls.append(("down", vk)) or True
+        vi._handle_hold_up = lambda vk: calls.append(("up", vk)) or True
 
-        def dispatch(vk, msg, flags=0):
-            kb = vi.KBDLLHOOKSTRUCT(vkCode=vk, scanCode=0, flags=flags, time=0, dwExtraInfo=None)
-            return vi.low_level_handler(0, msg, ctypes.addressof(kb))
+        self.assertEqual(self._dispatch(vi.VK_SPACE, vi.WM_KEYDOWN), 1)
+        self.assertEqual(self._dispatch(vi.VK_SPACE, vi.WM_KEYUP), 1)
+        self.assertEqual(self._dispatch(vi.VK_DOWN, vi.WM_KEYDOWN), 1)
+        self.assertEqual(self._dispatch(vi.VK_DOWN, vi.WM_KEYUP), 1)
+        self.assertEqual(calls, [("down", vi.VK_SPACE), ("up", vi.VK_SPACE),
+                                 ("down", vi.VK_DOWN), ("up", vi.VK_DOWN)])
+        # 我们自己补发的合成按键必须放行，否则目标窗口收不到普通按键
+        for vk in (vi.VK_SPACE, vi.VK_DOWN):
+            self.assertEqual(self._dispatch(vk, vi.WM_KEYDOWN, flags=vi.LLKHF_INJECTED), 0)
+        self.assertTrue(fake.next_calls)
 
-        self.assertEqual(dispatch(vi.VK_SPACE, vi.WM_KEYDOWN), 1)
-        self.assertEqual(dispatch(vi.VK_SPACE, vi.WM_KEYUP), 1)
-        self.assertEqual(calls, ["down", "up"])
-        # 我们自己补发的合成空格必须放行，否则目标窗口收不到普通空格
-        self.assertEqual(dispatch(vi.VK_SPACE, vi.WM_KEYDOWN, flags=vi.LLKHF_INJECTED), 0)
+    def test_hook_passes_down_through_when_no_anchor(self):
+        fake = _FakeUser32()
+        vi.user32 = fake
+        # 没有刚说完的锚点时，↓ 必须原样放行给目标窗口（正常移动光标）
+        self.assertEqual(self._dispatch(vi.VK_DOWN, vi.WM_KEYDOWN), 0)
+        self.assertEqual(self._dispatch(vi.VK_DOWN, vi.WM_KEYUP), 0)
         self.assertTrue(fake.next_calls)
 
     def test_mouse_click_invalidates_anchor_but_injected_click_is_ignored(self):
@@ -169,7 +257,7 @@ class PolishHotkeyTests(unittest.TestCase):
         vi._set_polish_anchor(original)
         self.assertEqual(vi._anchor_hwnd, 111)
         user32.fg = 222                 # 模型请求期间用户切到了别的窗口
-        self.assertTrue(vi.trigger_space_polish())
+        self.assertTrue(vi.trigger_polish())
         self.assertTrue(_wait_until(lambda: not vi._polishing and not vi._busy.is_set()))
         self.assertEqual(ops, [])
         self.assertIn(vi.TONE_CANCEL, tones)
@@ -179,7 +267,7 @@ class PolishHotkeyTests(unittest.TestCase):
         polish_out = "我觉得这个方案挺好的。"
         ops, tones = self._install_slow_or_fast_model(lambda text: polish_out)
         vi._set_polish_anchor(original)
-        self.assertTrue(vi.trigger_space_polish())
+        self.assertTrue(vi.trigger_polish())
         self.assertTrue(_wait_until(lambda: not vi._polishing and not vi._busy.is_set()))
         self.assertEqual(ops, [("back", len(original)), ("type", polish_out)])
         self.assertEqual(vi._last_session_text, polish_out)
@@ -195,7 +283,7 @@ class PolishHotkeyTests(unittest.TestCase):
 
         ops, tones = self._install_slow_or_fast_model(boom)
         vi._set_polish_anchor(original)
-        self.assertTrue(vi.trigger_space_polish())
+        self.assertTrue(vi.trigger_polish())
         self.assertTrue(_wait_until(lambda: not vi._polishing and not vi._busy.is_set()))
         self.assertEqual(ops, [])
         self.assertEqual(vi._last_session_text, original)
@@ -206,7 +294,7 @@ class PolishHotkeyTests(unittest.TestCase):
         called, tones = [], []
         vi.llm_polish.polish_text = lambda text: called.append(text) or "整理"
         vi.play_tones = lambda steps, volume=None: tones.append(steps)
-        self.assertFalse(vi.trigger_space_polish())
+        self.assertFalse(vi.trigger_polish())
         self.assertEqual(called, [])
         self.assertFalse(vi._busy.is_set())
         self.assertIn(vi.TONE_CANCEL, tones)
@@ -221,7 +309,7 @@ class PolishHotkeyTests(unittest.TestCase):
 
         ops, _ = self._install_slow_or_fast_model(slow)
         vi._set_polish_anchor("原文")
-        self.assertTrue(vi.trigger_space_polish())
+        self.assertTrue(vi.trigger_polish())
         self.assertTrue(started.wait(1.0))
         vi._invalidate_polish_anchor()          # 模拟用户又敲了别的键
         self.assertFalse(vi._busy.is_set())
@@ -241,7 +329,7 @@ class PolishHotkeyTests(unittest.TestCase):
 
         ops, tones = self._install_slow_or_fast_model(slow)
         vi._set_polish_anchor("原文")
-        self.assertTrue(vi.trigger_space_polish())
+        self.assertTrue(vi.trigger_polish())
         self.assertTrue(started.wait(1.0))
         self.assertTrue(vi.cancel_polish())
         self.assertFalse(vi._busy.is_set())

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """可选的「整段整理」：调用 OpenAI 兼容的快速对话模型，把刚上屏的语音文本轻度整理。
 
-默认不配置时不可用（voice_input 不会拦截长按空格）；配置方式（优先级从高到低）：
+默认不配置时不可用（voice_input 不会拦截长按空格/↓）；配置方式（优先级从高到低）：
   1. 环境变量：VOICE_INPUT_POLISH_API_URL / VOICE_INPUT_POLISH_API_KEY / VOICE_INPUT_POLISH_MODEL
      / VOICE_INPUT_POLISH_FALLBACK_MODEL
   2. 本机同目录的 polish_local.py（不提交、不公开）：提供 API_URL / MODEL / FALLBACK_MODEL 与 get_api_key()

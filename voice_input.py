@@ -4,8 +4,8 @@ voice_input.py — Windows 版语音输入（纯本机离线识别）
 
 操作:
   长按 → 键 1 秒 → 滴声后说话 → 松开上屏
-  长按 空格 0.8 秒 → 把刚上屏的整段语音交给后台模型精简/美化并替换（需配置模型）
-  录音/整理中按 Esc 取消 | 短按 → 键、空格、Ctrl+→ 等组合键不受影响
+  长按 空格 或 ↓ 0.8 秒 → 把刚上屏的整段语音交给后台模型精简/美化并替换（需配置模型）
+  录音/整理中按 Esc 取消 | 短按 → 键、空格、↓、Ctrl+→ 等组合键不受影响
 
 实现要点:
   1. 实时预览打在光标处，用的是 Paraformer 大模型定时重算（每 0.4 秒一次），
@@ -87,10 +87,10 @@ import llm_polish
 
 # ================= 配置 =================
 HOLD_SECONDS = 1.0            # 长按多久触发录音
-POLISH_HOLD_SECONDS = 0.8     # 长按空格多久触发“整段整理”
+POLISH_HOLD_SECONDS = 0.8     # 长按触发键（空格 / ↓）多久触发“整段整理”
 RULE_CLEAN = os.environ.get("VOICE_INPUT_RULE_CLEAN", "1") != "0"   # 纯规则清理口吃/重复/语气词
 POLISH_ENABLED = (os.environ.get("VOICE_INPUT_NO_POLISH", "") != "1"
-                  and llm_polish.is_configured())                  # 可选：长按空格整段整理
+                  and llm_polish.is_configured())                  # 可选：长按空格/↓ 整段整理
 SAMPLE_RATE = 16000
 TYPE_CHAR_DELAY = 0.002       # 逐字独立按下/抬起，字间隔 2ms（原 4ms）
 BACKSPACE_DELAY = 0.001       # 每个退格间隔 1ms
@@ -267,6 +267,11 @@ VK_RIGHT = 0x27
 VK_BACK = 0x08
 VK_SPACE = 0x20
 VK_ESC = 0x1B
+VK_DOWN = 0x28
+
+# 整段整理的长按触发键：两个键任选，判定与补发逻辑完全相同
+POLISH_HOLD_KEYS = {VK_SPACE: "空格", VK_DOWN: "↓"}
+POLISH_HOLD_LABEL = " / ".join(POLISH_HOLD_KEYS.values())
 
 
 def _key_input(vk=0, scan=0, flags=0):
@@ -349,7 +354,7 @@ _busy = threading.Event()         # 上一句还在收尾/上屏或正在整理�
 watchdog = None
 _tone_lock = threading.Lock()
 
-# 整段整理（长按空格）状态：记录刚上屏的整段文字作为替换锚点
+# 整段整理（长按 空格 / ↓）状态：记录刚上屏的整段文字作为替换锚点
 _last_session_text = ""           # 上一条语音最终上屏的文字（含自动定稿多段）
 _last_session_valid = False       # 锚点是否仍有效：用户另敲了键/点鼠标/光标可能移动就作废
 _anchor_hwnd = 0                  # 上屏时前台窗口句柄：整理替换前确认焦点没换到别的窗口
@@ -358,10 +363,11 @@ _polishing = False                # 后台整理请求进行中
 _polish_cancel = None             # 取消事件（Esc 或用户另敲键时置位）
 _polish_seq = 0                   # 整理请求代号：取消/新请求后旧线程结果作废
 _polish_owns_busy = False         # _busy 是否由当前整理持有（取消时要负责释放）
-_space_down = False               # 物理空格被我们接管中（未带修饰键）
-_space_triggered = False          # 已按住满阈值，松手时不再补普通空格
-_space_gen = 0                    # 空格计时器代号，防止松手后旧计时器误触发
-_space_timer = None
+_hold_vk = None                   # 当前被接管的触发键（空格 / ↓）；None 表示没有
+_hold_down = False                # 物理触发键被我们接管中（未带修饰键）
+_hold_triggered = False           # 已按住满阈值，松手时不再补发普通按键
+_hold_gen = 0                     # 计时器代号，防止松手后旧计时器误触发
+_hold_timer = None
 
 
 def undo_typed():
@@ -416,7 +422,7 @@ def play_tones(steps, volume=TONE_VOLUME):
     threading.Thread(target=_play, daemon=True).start()
 
 
-# ================= 整段整理(长按空格) =================
+# ================= 整段整理(长按 空格 / ↓) =================
 def _foreground_hwnd():
     try:
         getter = getattr(user32, "GetForegroundWindow", None)
@@ -432,7 +438,7 @@ def _anchor_focus_ok():
 
 
 def _set_polish_anchor(text):
-    """记录刚上屏的整段文字，作为长按空格替换的锚点。"""
+    """记录刚上屏的整段文字，作为长按触发键替换的锚点。"""
     global _last_session_text, _last_session_valid, _anchor_epoch, _anchor_hwnd
     hwnd = _foreground_hwnd() if text else 0
     with lock:
@@ -540,8 +546,8 @@ def _polish_worker(text, epoch, token, cancel, model):
             _busy.clear()
 
 
-def trigger_space_polish():
-    """长按空格达标：把上一条语音的整段文字交给后台模型整理并替换。"""
+def trigger_polish():
+    """长按触发键达标：把上一条语音的整段文字交给后台模型整理并替换。"""
     global _polishing, _polish_cancel, _polish_seq, _polish_owns_busy
     if not POLISH_ENABLED:
         return False
@@ -563,7 +569,7 @@ def trigger_space_polish():
             _busy.set()
             model = llm_polish.model_name()
     if reason == "none":
-        print("(长按空格: 没有可整理的语音段)")
+        print(f"(长按 {POLISH_HOLD_LABEL}: 没有可整理的语音段)")
         play_tones(TONE_CANCEL)
         return False
     if reason == "busy":
@@ -577,60 +583,63 @@ def trigger_space_polish():
     return True
 
 
-def _on_space_hold_timeout(gen):
-    global _space_triggered
+def _on_hold_timeout(gen):
+    global _hold_triggered
     with lock:
-        if not _space_down or _space_gen != gen:
+        if not _hold_down or _hold_gen != gen:
             return
-        _space_triggered = True
-    trigger_space_polish()
+        _hold_triggered = True
+    trigger_polish()
 
 
-def inject_space_tap():
-    """把被吞掉的普通短按空格还给系统（带 INJECTED 标记）。"""
-    _kbd_event(vk=VK_SPACE, scan=0x39)
+def inject_key_tap(vk):
+    """把被吞掉的普通短按还给系统（带 INJECTED 标记）。"""
+    flags = KEYEVENTF_EXTENDEDKEY if vk in (VK_RIGHT, VK_DOWN) else 0
+    _kbd_event(vk=vk, flags=flags)
     time.sleep(0.01)
-    _kbd_event(vk=VK_SPACE, scan=0x39, flags=KEYEVENTF_KEYUP)
+    _kbd_event(vk=vk, flags=flags | KEYEVENTF_KEYUP)
 
 
-def _handle_space_down():
-    global _space_down, _space_triggered, _space_gen, _space_timer
+def _handle_hold_down(vk):
+    global _hold_vk, _hold_down, _hold_triggered, _hold_gen, _hold_timer
     if not POLISH_ENABLED:
         return False
     with lock:
-        if state != IDLE:                  # 录音/收尾期间不接管空格
+        if state != IDLE:                  # 录音/收尾期间不接管触发键
             return False
         if not _last_session_valid or not _last_session_text:
-            return False                   # 只有刚说完、光标还停在段尾时才接管空格长按；平时空格完全不受影响
-        if _space_down:
-            return True                    # 长按自动重复：继续吞掉
-        _space_down = True
-        _space_triggered = False
-        _space_gen += 1
-        gen = _space_gen
-        _space_timer = threading.Timer(POLISH_HOLD_SECONDS, _on_space_hold_timeout, args=(gen,))
-        _space_timer.daemon = True
-        _space_timer.start()
+            return False                   # 只有刚说完、光标还停在段尾时才接管长按；平时按键完全不受影响
+        if _hold_down:
+            return _hold_vk == vk          # 同一个键的长按自动重复继续吞掉；换了另一个触发键就放行
+        _hold_down = True
+        _hold_vk = vk
+        _hold_triggered = False
+        _hold_gen += 1
+        gen = _hold_gen
+        _hold_timer = threading.Timer(POLISH_HOLD_SECONDS, _on_hold_timeout, args=(gen,))
+        _hold_timer.daemon = True
+        _hold_timer.start()
     return True
 
 
-def _handle_space_up():
-    global _space_down, _space_triggered, _space_gen, _space_timer
+def _handle_hold_up(vk):
+    global _hold_vk, _hold_down, _hold_triggered, _hold_gen, _hold_timer
     with lock:
-        if not _space_down:
+        if not _hold_down or _hold_vk != vk:
             return False
-        timer = _space_timer
-        _space_timer = None
-        _space_down = False
-        triggered = _space_triggered
-        _space_triggered = False
-        _space_gen += 1
+        timer = _hold_timer
+        _hold_timer = None
+        _hold_down = False
+        _hold_vk = None
+        triggered = _hold_triggered
+        _hold_triggered = False
+        _hold_gen += 1
     if timer is not None:
         timer.cancel()
     if not triggered:
-        # 短按空格是正常打字：用户正在编辑，上一条语音的锚点不再保证在光标前
+        # 短按是正常打字/移动光标：用户正在编辑，上一条语音的锚点不再保证在光标前
         _invalidate_polish_anchor()
-        inject_space_tap()
+        inject_key_tap(vk)
     return True
 
 
@@ -1267,16 +1276,16 @@ def low_level_handler(nCode, wParam, lParam):
             kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
             injected = bool(kb.flags & LLKHF_INJECTED)
             vk = kb.vkCode
-            # 长按空格（不带修饰键）：短按松手时补发普通空格；按满阈值触发整段整理
-            if not injected and vk == VK_SPACE and wParam in (WM_KEYDOWN, WM_KEYUP):
+            # 长按触发键（空格 / ↓，不带修饰键）：短按松手时补发普通按键；按满阈值触发整段整理
+            if not injected and wParam in (WM_KEYDOWN, WM_KEYUP) and vk in POLISH_HOLD_KEYS:
                 if wParam == WM_KEYDOWN:
                     with lock:
-                        held = _space_down
-                    if held:
+                        held_vk = _hold_vk if _hold_down else None
+                    if held_vk == vk:
                         return 1                # 长按自动重复：继续吞掉
-                    if not _modifiers_pressed() and _handle_space_down():
+                    if not _modifiers_pressed() and _handle_hold_down(vk):
                         return 1
-                elif _handle_space_up():
+                elif _handle_hold_up(vk):
                     return 1
             # Esc: 优先取消在途整理，其次取消录音
             if ALLOW_ESC_CANCEL and not injected and vk == VK_ESC and wParam == WM_KEYDOWN:
@@ -1431,15 +1440,15 @@ def main():
     globals()["_mouse_handler_ref"] = _mouse_handler_ref
     mouse_hook = user32.SetWindowsHookExW(WH_MOUSE_LL, _mouse_handler_ref, None, 0)
     if not mouse_hook:
-        print("(鼠标钩子安装失败：点鼠标后长按空格整理的安全保护不可用)")
+        print(f"(鼠标钩子安装失败：点鼠标后长按 {POLISH_HOLD_LABEL} 整理的安全保护不可用)")
     print(f"  光标处实时预览={'开(定时 Paraformer)' if LIVE_TYPE else '关'} "
           f"| 边说边停顿定稿={'开' if AUTO_COMMIT else '关'} | 引擎=仅本机")
     print(f"  规则清理(口吃/重复/语气词)={'开' if RULE_CLEAN else '关'}")
     if POLISH_ENABLED:
-        print(f"  长按 空格 {POLISH_HOLD_SECONDS:.1f} 秒 → 整理上一条语音并替换 "
+        print(f"  长按 {POLISH_HOLD_LABEL} {POLISH_HOLD_SECONDS:.1f} 秒 → 整理上一条语音并替换 "
               f"({llm_polish.model_summary()}, Esc 取消)")
     else:
-        print("  长按空格整理: 未配置模型(不影响空格正常输入)")
+        print(f"  长按 {POLISH_HOLD_LABEL} 整理: 未配置模型(不影响按键正常输入)")
     print("  长按 → 键 1 秒 → 说话 → 松手上屏 | 录音/整理中按 Esc 取消")
     print("  说到一半停顿够久就先出那一段; 定稿只改不一致的尾巴(不整段重打)")
     print("=" * 60)
